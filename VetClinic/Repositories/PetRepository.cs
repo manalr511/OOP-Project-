@@ -1,67 +1,86 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Reflection.Metadata;
-using System.Text;
-using System.Xml.Linq;
+﻿using Microsoft.Data.SqlClient;
+using VetClinic.Common;
 using VetClinic.Models;
 
 namespace VetClinic.Repositories
 {
     public class PetRepository
     {
-       private readonly string file = "pet.txt";
-        //default
+        private const string InsertSql =
+            @"INSERT INTO Pets (Name, Age, Breed, OwnerName, Disease, AppointmentDate, Treatment, TotalBill, VisitCount, AssignedVet)
+              VALUES (@Name, @Age, @Breed, @OwnerName, @Disease, @AppointmentDate, @Treatment, @TotalBill, @VisitCount, @AssignedVet)";
+
         public PetRepository()
         {
+        }
 
-        }
-        //save data in file i passed class=Pet and object=pet it will add each pet into file
-            public void SaveinFile(Pet pet)
+        private static void AddParams(SqlCommand cmd, Pet p)
         {
-            using(StreamWriter stream =new StreamWriter(file,true))
-            {
-                stream.WriteLine(pet.ToString());
-            }
+            cmd.Parameters.AddWithValue("@Name", p.GetName() ?? "");
+            cmd.Parameters.AddWithValue("@Age", p.GetAge());
+            cmd.Parameters.AddWithValue("@Breed", p.GetBreed() ?? "");
+            cmd.Parameters.AddWithValue("@OwnerName", p.GetOwnerName() ?? "");
+            cmd.Parameters.AddWithValue("@Disease", p.GetDisease() ?? "");
+            cmd.Parameters.AddWithValue("@AppointmentDate", p.GetAppointmentDate() ?? "");
+            cmd.Parameters.AddWithValue("@Treatment", p.GetTreatment() ?? "");
+            cmd.Parameters.AddWithValue("@TotalBill", (decimal)p.GetTotalBill());
+            cmd.Parameters.AddWithValue("@VisitCount", p.GetVisitCount());
+            cmd.Parameters.AddWithValue("@AssignedVet", p.GetAssignedVet() ?? "");
         }
-        //this function is used for updation by update and delete function etc it removes previous data
+
+        // add one pet
+        public void SaveinFile(Pet pet)
+        {
+            using SqlConnection conn = new SqlConnection(DbConfig.ConnectionString);
+            conn.Open();
+            using SqlCommand cmd = new SqlCommand(InsertSql, conn);
+            AddParams(cmd, pet);
+            cmd.ExecuteNonQuery();
+        }
+
+        // used by update / delete: replaces the whole table with the given list
         public void SaveAll(List<Pet> pets)
         {
-            using (StreamWriter stream=new StreamWriter(file)) //opens file in overwrite form prev data is erased
+            using SqlConnection conn = new SqlConnection(DbConfig.ConnectionString);
+            conn.Open();
+            using SqlTransaction tx = conn.BeginTransaction();
+
+            using (SqlCommand del = new SqlCommand("DELETE FROM Pets", conn, tx))
             {
-                foreach(Pet p in pets)
-                {
-                    stream.WriteLine(p.ToString());
-                }
+                del.ExecuteNonQuery();
             }
+            foreach (Pet p in pets)
+            {
+                using SqlCommand cmd = new SqlCommand(InsertSql, conn, tx);
+                AddParams(cmd, p);
+                cmd.ExecuteNonQuery();
+            }
+            tx.Commit();
         }
-        //loading data into list then into object
+
         public List<Pet> LoadAll()
         {
             List<Pet> pets = new List<Pet>();
-            if (!File.Exists(file))
+            using SqlConnection conn = new SqlConnection(DbConfig.ConnectionString);
+            conn.Open();
+            using SqlCommand cmd = new SqlCommand(
+                @"SELECT Name, Age, Breed, OwnerName, Disease, AppointmentDate, Treatment, TotalBill, VisitCount, AssignedVet
+                  FROM Pets ORDER BY PetId", conn);
+            using SqlDataReader r = cmd.ExecuteReader();
+            while (r.Read())
             {
-                return pets;
-            }
-            string line;
-            using(StreamReader stream = new StreamReader(file))
-            {
-                while((line=stream.ReadLine()) != null)
-                {
-                    string[] parts = line.Split(',');
-                    string name = parts[0];
-                    int age = int.Parse(parts[1]);
-                    string breed = parts[2];
-                    string ownername = parts[3];
-                    string disease = parts[4];
-                    string appointmentdate = parts[5];
-                    string treatment = parts[6];
-                    float totalbill = float.Parse(parts[7]);
-                    int visitcount = int.Parse(parts[8]);
-                    string assignedvet = parts[9];
-                    Pet p = new Pet(name, age, breed, ownername, disease, appointmentdate, treatment, totalbill, visitcount, assignedvet);
-                    pets.Add(p);
-                }
-
+                Pet p = new Pet(
+                    r.GetString(0),
+                    r.GetInt32(1),
+                    r.GetString(2),
+                    r.GetString(3),
+                    r.GetString(4),
+                    r.GetString(5),
+                    r.GetString(6),
+                    (float)r.GetDecimal(7),
+                    r.GetInt32(8),
+                    r.GetString(9));
+                pets.Add(p);
             }
             return pets;
         }
